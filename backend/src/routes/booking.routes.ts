@@ -1,13 +1,21 @@
 import { Router } from 'express';
-import { BookingController } from '../controllers/booking.controller';
-import { requireAuth } from '../middleware/auth.middleware';
+import {
+  cancelBookingHandler,
+  getAllBookingsHandler,
+  getMyBookingsHandler,
+} from '../controllers/booking.controller';
+import { authenticate, requireAdmin } from '../middleware/auth.middleware';
 
-export function createBookingRouter(bookingController: BookingController): Router {
-  const router = Router();
+const router = Router();
 
-  router.use(requireAuth);
-  router.get('/me', bookingController.myBookings);
-  router.post('/:id/cancel', bookingController.cancel);
+// All booking endpoints require a valid JWT
+router.use(authenticate);
 
-  return router;
-}
+// Admin-only endpoint to view all users' bookings
+router.get('/', requireAdmin, getAllBookingsHandler);
+
+// Authenticated user booking endpoints
+router.get('/me', getMyBookingsHandler);
+router.post('/:id/cancel', cancelBookingHandler);
+
+export default router;

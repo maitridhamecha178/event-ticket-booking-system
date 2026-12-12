@@ -80,13 +80,13 @@ export class EventRepository {
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
-        input.event_code.trim(),
+        (input.eventCode ?? input.event_code)!.trim(),
         input.name.trim(),
         input.venue.trim(),
         input.category.trim().toLowerCase(),
-        input.date_time,
-        input.ticket_price,
-        input.seats_available
+        (input.dateTime ?? input.date_time)!,
+        (input.ticketPrice ?? input.ticket_price)!,
+        (input.seatsAvailable ?? input.seats_available)!
       );
 
     return this.findById(Number(result.lastInsertRowid))!;
@@ -97,15 +97,34 @@ export class EventRepository {
     if (!existing) return undefined;
 
     const merged = {
-      event_code: input.event_code !== undefined ? input.event_code.trim() : existing.event_code,
+      event_code:
+        input.eventCode !== undefined
+          ? input.eventCode.trim()
+          : input.event_code !== undefined
+            ? input.event_code.trim()
+            : existing.event_code,
       name: input.name !== undefined ? input.name.trim() : existing.name,
       venue: input.venue !== undefined ? input.venue.trim() : existing.venue,
       category:
         input.category !== undefined ? input.category.trim().toLowerCase() : existing.category,
-      date_time: input.date_time !== undefined ? input.date_time : existing.date_time,
-      ticket_price: input.ticket_price !== undefined ? input.ticket_price : existing.ticket_price,
+      date_time:
+        input.dateTime !== undefined
+          ? input.dateTime
+          : input.date_time !== undefined
+            ? input.date_time
+            : existing.date_time,
+      ticket_price:
+        input.ticketPrice !== undefined
+          ? input.ticketPrice
+          : input.ticket_price !== undefined
+            ? input.ticket_price
+            : existing.ticket_price,
       seats_available:
-        input.seats_available !== undefined ? input.seats_available : existing.seats_available,
+        input.seatsAvailable !== undefined
+          ? input.seatsAvailable
+          : input.seats_available !== undefined
+            ? input.seats_available
+            : existing.seats_available,
     };
 
     this.db

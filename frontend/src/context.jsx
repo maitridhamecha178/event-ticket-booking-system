@@ -31,8 +31,19 @@ export function ToastProvider({ children }) {
 const AuthCtx = createContext();
 export const useAuth = () => useContext(AuthCtx);
 
+function readStoredUser() {
+  try {
+    const raw = localStorage.getItem('eh_user');
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    localStorage.removeItem('eh_user');
+    tokenStore.clear();
+    return null;
+  }
+}
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => JSON.parse(localStorage.getItem('eh_user') || 'null'));
+  const [user, setUser] = useState(readStoredUser);
 
   const login = ({ user, token }) => {
     tokenStore.set(token);

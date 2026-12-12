@@ -1,83 +1,95 @@
 import bcrypt from 'bcryptjs';
-import { env } from '../config/env';
-import { createDatabase } from './database';
+import { closeDatabase, initDatabase } from './database';
 
-function seed(): void {
-  const db = createDatabase(env.dbPath);
+/**
+ * Seeds the SQLite database with a default admin account, a sample regular user,
+ * and a few upcoming events so you can test the API immediately.
+ * Safe to run multiple times (uses INSERT OR IGNORE).
+ */
+async function seed(): Promise<void> {
+  const db = initDatabase();
 
-  const adminPasswordHash = bcrypt.hashSync('Admin@123', 10);
-  const userPasswordHash = bcrypt.hashSync('User@123', 10);
+  const adminPasswordHash = await bcrypt.hash('Admin@123', 10);
+  const userPasswordHash = await bcrypt.hash('User@123', 10);
 
   db.prepare(`
     INSERT OR IGNORE INTO users (name, email, password_hash, role)
     VALUES (?, ?, ?, ?)
-  `).run('System Admin', 'admin@eventhub.local', adminPasswordHash, 'ADMIN');
+  `).run('System Admin', 'admin@eventhub.com', adminPasswordHash, 'admin');
 
   db.prepare(`
     INSERT OR IGNORE INTO users (name, email, password_hash, role)
     VALUES (?, ?, ?, ?)
-  `).run('Demo Attendee', 'user@eventhub.local', userPasswordHash, 'USER');
+  `).run('Demo User', 'user@eventhub.com', userPasswordHash, 'user');
 
-  const futureDate = (daysAhead: number, hour = 19): string => {
-    const d = new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000);
-    d.setUTCHours(hour, 0, 0, 0);
-    return d.toISOString();
-  };
+  const futureDate = (daysFromNow: number): string =>
+    new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000).toISOString();
 
   const sampleEvents = [
     {
-      event_code: 'CON-2026-01',
-      name: 'Symphony Under the Stars',
+      eventCode: 'CONC-2027-01',
+      name: 'Indie Acoustic Night',
       venue: 'Riverfront Amphitheatre',
       category: 'concert',
-      date_time: futureDate(14, 19),
-      ticket_price: 750,
-      seats_available: 120,
+      dateTime: futureDate(14),
+      ticketPrice: 499,
+      seatsAvailable: 120,
     },
     {
-      event_code: 'CONF-2026-02',
-      name: 'Full-Stack Craft Summit',
-      venue: 'Science City Convention Hall',
+      eventCode: 'CONF-2027-02',
+      name: 'TypeScript & Cloud Summit',
+      venue: 'Tech Convention Center',
       category: 'conference',
-      date_time: futureDate(21, 10),
-      ticket_price: 1500,
-      seats_available: 250,
+      dateTime: futureDate(30),
+      ticketPrice: 1499,
+      seatsAvailable: 250,
     },
     {
-      event_code: 'SPT-2026-03',
-      name: 'Premier T20 Night Clash',
-      venue: 'Narendra Modi Stadium',
+      eventCode: 'SPRT-2027-03',
+      name: 'City Championship T20 Match',
+      venue: 'Central Arena Stadium',
       category: 'sports',
-      date_time: futureDate(30, 18),
-      ticket_price: 1200,
-      seats_available: 500,
+      dateTime: futureDate(45),
+      ticketPrice: 899,
+      seatsAvailable: 500,
     },
     {
-      event_code: 'THT-2026-04',
-      name: 'The Midnight Playwright',
-      venue: 'Tagore Memorial Theatre',
+      eventCode: 'THTR-2027-04',
+      name: 'Midnight Stage Drama',
+      venue: 'Grand Civic Theatre',
       category: 'theatre',
-      date_time: futureDate(10, 20),
-      ticket_price: 450,
-      seats_available: 40,
+      dateTime: futureDate(60),
+      ticketPrice: 650,
+      seatsAvailable: 80,
     },
   ];
 
   const insertEvent = db.prepare(`
-    INSERT OR IGNORE INTO events
-      (event_code, name, venue, category, date_time, ticket_price, seats_available)
-    VALUES
-      (@event_code, @name, @venue, @category, @date_time, @ticket_price, @seats_available)
+    INSERT OR IGNORE INTO events (
+      event_code, name, venue, category, date_time, ticket_price, seats_available
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const event of sampleEvents) {
-    insertEvent.run(event);
+    insertEvent.run(
+      event.eventCode,
+      event.name,
+      event.venue,
+      event.category,
+      event.dateTime,
+      event.ticketPrice,
+      event.seatsAvailable
+    );
   }
 
   console.log('Database seeded successfully.');
-  console.log('Admin login: admin@eventhub.local / Admin@123');
-  console.log('User login:  user@eventhub.local / User@123');
-  db.close();
+  console.log('Admin login: admin@eventhub.com / Admin@123');
+  console.log('User login:  user@eventhub.com  / User@123');
+
+  closeDatabase();
 }
 
-seed();
+seed().catch((err) => {
+  console.error('Failed to seed database:', err);
+  process.exit(1);
+});

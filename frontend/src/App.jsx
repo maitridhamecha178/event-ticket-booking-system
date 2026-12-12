@@ -5,6 +5,8 @@ import EventsPage from './pages/EventsPage.jsx';
 import BookingsPage from './pages/BookingsPage.jsx';
 import AdminPage from './pages/AdminPage.jsx';
 
+const isAdminUser = (user) => user?.role?.toLowerCase() === 'admin';
+
 const navCls = ({ isActive }) =>
   `rounded-lg px-3 py-1.5 text-sm font-semibold transition ${isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:text-slate-900'}`;
 
@@ -19,7 +21,7 @@ function Navbar() {
         <nav className="flex items-center gap-1">
           <NavLink to="/" end className={navCls}>Events</NavLink>
           <NavLink to="/bookings" className={navCls}>My Bookings</NavLink>
-          {user.role === 'admin' && <NavLink to="/admin" className={navCls}>Admin</NavLink>}
+          {isAdminUser(user) && <NavLink to="/admin" className={navCls}>Admin</NavLink>}
           <span className="mx-2 hidden text-sm text-slate-500 sm:inline">Hi, {user.name.split(' ')[0]}</span>
           <button onClick={logout} className="btn-ghost !px-3 !py-1.5">Logout</button>
         </nav>
@@ -32,7 +34,7 @@ function Navbar() {
 function Protected({ adminOnly, children }) {
   const { user } = useAuth();
   if (!user) return <Navigate to="/auth" replace />;
-  if (adminOnly && user.role !== 'admin') return <Navigate to="/" replace />;
+  if (adminOnly && !isAdminUser(user)) return <Navigate to="/" replace />;
   return children;
 }
 

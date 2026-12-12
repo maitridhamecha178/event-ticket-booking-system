@@ -1,90 +1,127 @@
 import bcrypt from 'bcryptjs';
 import jwt, { SignOptions } from 'jsonwebtoken';
 import { env } from '../config/env';
-import { AppError } from '../errors/AppError';
-import { UserRepository } from '../repositories/user.repository';
-import { AuthTokenPayload, SafeUser, User, UserRole } from '../types';
+import { getDatabase } from '../db/database';
+import { JwtPayload, PublicUser, UserRole, UserRow } from '../types';
+import { AppError } from '../utils/AppError';
+import { requireNonEmptyString, validateEmail } from '../utils/validators';
 
-export interface RegisterInput {
-  name: string;
-  email: string;
-  password: string;
-  role?: UserRole;
-}
-
-export interface LoginInput {
-  email: string;
-  password: string;
-}
-
-export interface AuthResponse {
+interface AuthResult {
+  user: PublicUser;
   token: string;
-  user: SafeUser;
 }
 
-export class AuthService {
-  constructor(private readonly userRepo: UserRepository) {}
+const SALT_ROUNDS = 10;
 
-  async register(input: RegisterInput): Promise<AuthResponse> {
-    if (!input.name || !input.name.trim()) {
-      throw new AppError('Name is required.', 400);
-    }
-    if (!input.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
-      throw new AppError('A valid email address is required.', 400);
-    }
-    if (!input.password || input.password.length < 6) {
-      throw new AppError('Password must be at least 6 characters long.', 400);
-    }
+/**
+ * Maps a raw SQLite user row to a public-safe user object without password_hash.
+ */
+function toPublicUser(row: UserRow): PublicUser {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role === 'admin' ? 'ADMIN' : 'USER',
+    createdAt: row.created_at,
+  };
+}
 
-    const role: UserRole = input.role === 'ADMIN' ? 'ADMIN' : 'USER';
-    const existing = this.userRepo.findByEmail(input.email.trim().toLowerCase());
-    if (existing) {
-      throw new AppError('An account with this email already exists.', 409);
-    }
+/**
+ * Signs a JWT containing the user's identity and role.
+ */
+function signToken(user: PublicUser): string {
+  const payload: JwtPayload = {
+    userId: user.id,
+    email: user.email,
+    role: user.role,
+  };
+  const options: SignOptions = {
+    expiresIn: env.jwtExpiresIn as SignOptions['expiresIn'],
+  };
+  return jwt.sign(payload, env.jwtSecret, options);
+}
 
-    const passwordHash = await bcrypt.hash(input.password, 10);
-    const user = this.userRepo.create(input.name, input.email, passwordHash, role);
+/**
+ * Registers a new user account, hashes the password with bcrypt,
+ * persists the user in SQLite, and returns the user profile + JWT.
+ */
+export async function registerUser(input: {
+  name: unknown;
+  email: unknown;
+  password: unknown;
+  role?: unknown;
+}): Promise<AuthResult> {
+  const name = requireNonEmptyString(input.name, 'name');
+  const email = validateEmail(input.email);
+  const password = requireNonEmptyString(input.password, 'password');
 
-    return this.buildAuthResponse(user);
+  if (password.length < 6) {
+    throw new AppError('Password must be at least 6 characters long.', 400);
   }
 
-  async login(input: LoginInput): Promise<AuthResponse> {
-    if (!input.email || !input.password) {
-      throw new AppError('Email and password are required.', 400);
+  let role: UserRole = 'user';
+  if (input.role !== undefined) {
+    const normalizedRole =
+      typeof input.role === 'string' ? input.role.toLowerCase() : input.role;
+    if (normalizedRole !== 'user' && normalizedRole !== 'admin') {
+      throw new AppError("Role must be either 'user' or 'admin'.", 400);
     }
-
-    const user = this.userRepo.findByEmail(input.email.trim().toLowerCase());
-    if (!user) {
-      throw new AppError('Invalid email or password.', 401);
-    }
-
-    const isMatch = await bcrypt.compare(input.password, user.password_hash);
-    if (!isMatch) {
-      throw new AppError('Invalid email or password.', 401);
-    }
-
-    return this.buildAuthResponse(user);
+    role = normalizedRole as UserRole;
   }
 
-  private buildAuthResponse(user: User): AuthResponse {
-    const payload: AuthTokenPayload = {
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-    };
+  const db = getDatabase();
 
-    const token = jwt.sign(payload, env.jwtSecret, {
-      expiresIn: env.jwtExpiresIn as SignOptions['expiresIn'],
-    });
-
-    const safeUser: SafeUser = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      created_at: user.created_at,
-    };
-
-    return { token, user: safeUser };
+  // Prevent duplicate registrations with the same email
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+  if (existing) {
+    throw new AppError('An account with this email already exists.', 409);
   }
+
+  const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
+
+  const insertResult = db
+    .prepare(
+      `INSERT INTO users (name, email, password_hash, role)
+       VALUES (?, ?, ?, ?)`
+    )
+    .run(name, email, passwordHash, role);
+
+  const createdRow = db
+    .prepare('SELECT * FROM users WHERE id = ?')
+    .get(insertResult.lastInsertRowid) as UserRow;
+
+  const user = toPublicUser(createdRow);
+  const token = signToken(user);
+
+  return { user, token };
+}
+
+/**
+ * Authenticates a user by email and password and issues a signed JWT.
+ */
+export async function loginUser(input: {
+  email: unknown;
+  password: unknown;
+}): Promise<AuthResult> {
+  const email = validateEmail(input.email);
+  const password = requireNonEmptyString(input.password, 'password');
+
+  const db = getDatabase();
+  const userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as
+    | UserRow
+    | undefined;
+
+  if (!userRow) {
+    throw new AppError('Invalid email or password.', 401);
+  }
+
+  const isPasswordValid = await bcrypt.compare(password, userRow.password_hash);
+  if (!isPasswordValid) {
+    throw new AppError('Invalid email or password.', 401);
+  }
+
+  const user = toPublicUser(userRow);
+  const token = signToken(user);
+
+  return { user, token };
 }

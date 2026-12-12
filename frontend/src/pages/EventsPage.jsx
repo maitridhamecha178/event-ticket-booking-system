@@ -1,33 +1,41 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { useToast } from '../context.jsx';
+import { useAuth, useToast } from '../context.jsx';
+import { EventForm, SeatsForm } from '../EventModals.jsx';
 import { CoverImage, Empty, EventId, Field, Modal, Spinner, fmtDate, hasStarted, money } from '../ui.jsx';
 
 const EMPTY_FILTERS = { name: '', venue: '', category: '', minPrice: '', maxPrice: '', startDate: '', endDate: '' };
 
-/** Dashboard: upcoming events + search/filter + booking. */
+/** Dashboard: upcoming events + search/filter + booking (plus inline admin controls). */
 export default function EventsPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role?.toLowerCase() === 'admin';
   const toast = useToast();
   const [events, setEvents] = useState([]);
   const [categories, setCategories] = useState([]);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [loading, setLoading] = useState(true);
-  const [booking, setBooking] = useState(null); // event currently being booked
+  const [booking, setBooking] = useState(null);   // event currently being booked
+  const [editing, setEditing] = useState(null);   // null | 'new' | event object (admin)
+  const [seatsFor, setSeatsFor] = useState(null); // event receiving extra seats (admin)
+  const requestIdRef = useRef(0);
 
   const load = async () => {
+    const reqId = ++requestIdRef.current;
     try {
       // Date inputs are plain dates; make endDate inclusive of the whole day.
       const f = { ...filters };
       if (f.startDate) f.startDate = new Date(`${f.startDate}T00:00:00`).toISOString();
       if (f.endDate) f.endDate = new Date(`${f.endDate}T23:59:59`).toISOString();
       const list = await api.events(f);
+      if (reqId !== requestIdRef.current) return;
       setEvents(list);
       // Remember every category seen so the dropdown doesn't shrink after filtering.
       setCategories((c) => [...new Set([...c, ...list.map((e) => e.category)])].sort());
     } catch (err) {
-      toast(err.message, 'error');
+      if (reqId === requestIdRef.current) toast(err.message, 'error');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) setLoading(false);
     }
   };
 
@@ -40,6 +48,17 @@ export default function EventsPage() {
     return () => { clearTimeout(t); clearInterval(poll); window.removeEventListener('focus', load); };
   }, [filters]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const remove = async (ev) => {
+    if (!window.confirm(`Delete "${ev.name}"? This cannot be undone.`)) return;
+    try {
+      await api.deleteEvent(ev.id);
+      toast('Event deleted.');
+      load();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+
   const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
   const isFiltered = JSON.stringify(filters) !== JSON.stringify(EMPTY_FILTERS);
 
@@ -47,8 +66,15 @@ export default function EventsPage() {
     <>
       <CoverImage category="concert" seed="hero" width={1400} className="mb-8 rounded-3xl">
         <section className="p-8 pt-14 text-white sm:pt-20">
-          <h1 className="text-4xl font-extrabold">Upcoming events</h1>
-          <p className="mt-1 text-slate-200">Find something worth leaving the house for.</p>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="text-4xl font-extrabold">Upcoming events</h1>
+              <p className="mt-1 text-slate-200">Find something worth leaving the house for.</p>
+            </div>
+            {isAdmin && (
+              <button className="btn-primary" onClick={() => setEditing('new')}>+ New event</button>
+            )}
+          </div>
           <input className="input mt-5 max-w-xl !border-transparent !text-slate-800" placeholder="🔍  Search events by name…"
             value={filters.name} onChange={set('name')} />
         </section>
@@ -76,7 +102,17 @@ export default function EventsPage() {
         <Empty icon="🎭" title="No events found" text="Try adjusting your search or filters." />
       ) : (
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {events.map((ev) => <EventCard key={ev.id} ev={ev} onBook={() => setBooking(ev)} />)}
+          {events.map((ev) => (
+            <EventCard
+              key={ev.id}
+              ev={ev}
+              isAdmin={isAdmin}
+              onBook={() => setBooking(ev)}
+              onEdit={() => setEditing(ev)}
+              onAddSeats={() => setSeatsFor(ev)}
+              onDelete={() => remove(ev)}
+            />
+          ))}
         </div>
       )}
 
@@ -84,11 +120,25 @@ export default function EventsPage() {
         <BookModal ev={booking} onClose={() => setBooking(null)}
           onDone={() => { setBooking(null); load(); }} />
       )}
+      {editing && (
+        <EventForm
+          event={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); load(); }}
+        />
+      )}
+      {seatsFor && (
+        <SeatsForm
+          event={seatsFor}
+          onClose={() => setSeatsFor(null)}
+          onSaved={() => { setSeatsFor(null); load(); }}
+        />
+      )}
     </>
   );
 }
 
-function EventCard({ ev, onBook }) {
+function EventCard({ ev, isAdmin, onBook, onEdit, onAddSeats, onDelete }) {
   const started = hasStarted(ev.dateTime);
   const soldOut = ev.seatsAvailable === 0;
   // Button is disabled when the event is sold out or already started.
@@ -118,17 +168,30 @@ function EventCard({ ev, onBook }) {
           </div>
           <button className="btn-primary" disabled={started || soldOut} onClick={onBook}>{label}</button>
         </div>
+        {isAdmin && (
+          <div className="mt-4 flex gap-2 border-t border-slate-100 pt-3">
+            <button type="button" className="btn-ghost flex-1 !px-2.5 !py-1.5 !text-xs" onClick={onAddSeats}>+ Seats</button>
+            <button type="button" className="btn-ghost flex-1 !px-2.5 !py-1.5 !text-xs" onClick={onEdit}>Edit</button>
+            <button type="button" className="btn-danger flex-1 !px-2.5 !py-1.5 !text-xs" onClick={onDelete}>Delete</button>
+          </div>
+        )}
       </div>
     </article>
   );
 }
 
-/** Lets the user pick a ticket quantity and confirms the booking. */
+/** Lets the user pick a ticket quantity up to seatsAvailable and confirms the booking. */
 function BookModal({ ev, onClose, onDone }) {
   const toast = useToast();
-  const max = Math.min(ev.seatsAvailable, 10); // cap at 10 tickets per booking in the UI
+  const max = ev.seatsAvailable;
   const [qty, setQty] = useState(1);
   const [busy, setBusy] = useState(false);
+
+  const clampQty = (val) => {
+    const parsed = Math.floor(Number(val));
+    if (!Number.isFinite(parsed) || parsed < 1) return 1;
+    return Math.min(parsed, max);
+  };
 
   const confirm = async () => {
     setBusy(true);
@@ -155,10 +218,19 @@ function BookModal({ ev, onClose, onDone }) {
         </div>
         <EventId code={ev.eventCode} />
       </div>
-      <div className="my-6 flex items-center justify-center gap-5">
-        <button className="btn-ghost !h-11 !w-11 !text-xl" disabled={qty <= 1} onClick={() => setQty(qty - 1)}>−</button>
-        <span className="w-12 text-center text-3xl font-extrabold">{qty}</span>
-        <button className="btn-ghost !h-11 !w-11 !text-xl" disabled={qty >= max} onClick={() => setQty(qty + 1)}>+</button>
+      <div className="my-6 flex items-center justify-center gap-4">
+        <button type="button" className="btn-ghost !h-11 !w-11 !text-xl" disabled={qty <= 1} onClick={() => setQty(qty - 1)}>−</button>
+        <input
+          type="number"
+          min={1}
+          max={max}
+          step={1}
+          aria-label="Number of tickets"
+          className="input w-20 text-center text-2xl font-extrabold"
+          value={qty}
+          onChange={(e) => setQty(clampQty(e.target.value))}
+        />
+        <button type="button" className="btn-ghost !h-11 !w-11 !text-xl" disabled={qty >= max} onClick={() => setQty(qty + 1)}>+</button>
       </div>
       <div className="mb-5 flex justify-between rounded-xl bg-slate-50 p-4 text-sm">
         <span>{qty} × {money(ev.ticketPrice)}</span>

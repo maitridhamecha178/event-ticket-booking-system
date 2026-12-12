@@ -1,33 +1,46 @@
-import { NextFunction, Request, Response } from 'express';
+import { NextFunction, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
-import { AppError } from '../errors/AppError';
-import { AuthTokenPayload } from '../types';
+import { AuthenticatedRequest, JwtPayload } from '../types';
+import { AppError } from '../utils/AppError';
 
-export interface AuthenticatedRequest extends Request {
-  user?: AuthTokenPayload;
-}
-
-export function requireAuth(
+/**
+ * Verifies the Bearer JWT in the Authorization header.
+ * Attaches the decoded user payload to req.user for downstream handlers.
+ */
+export function authenticate(
   req: AuthenticatedRequest,
   _res: Response,
   next: NextFunction
 ): void {
   const authHeader = req.headers.authorization;
+
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return next(new AppError('Authentication token is required.', 401));
+    return next(new AppError('Authentication required. Please provide a Bearer token.', 401));
   }
 
-  const token = authHeader.slice('Bearer '.length).trim();
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return next(new AppError('Authentication token is missing.', 401));
+  }
+
   try {
-    const decoded = jwt.verify(token, env.jwtSecret) as AuthTokenPayload;
-    req.user = decoded;
-    next();
+    const decoded = jwt.verify(token, env.jwtSecret) as JwtPayload;
+    req.user = {
+      userId: decoded.userId,
+      email: decoded.email,
+      role: decoded.role,
+    };
+    return next();
   } catch {
-    next(new AppError('Invalid or expired authentication token.', 401));
+    return next(new AppError('Invalid or expired authentication token.', 401));
   }
 }
 
+/**
+ * Role-based access control guard restricting routes to admin users only.
+ * Must be placed after `authenticate` in the middleware chain.
+ */
 export function requireAdmin(
   req: AuthenticatedRequest,
   _res: Response,
@@ -36,8 +49,10 @@ export function requireAdmin(
   if (!req.user) {
     return next(new AppError('Authentication required.', 401));
   }
-  if (req.user.role !== 'ADMIN') {
-    return next(new AppError('Admin access is required for this action.', 403));
+
+  if (req.user.role !== 'admin' && req.user.role !== 'ADMIN') {
+    return next(new AppError('Admin access required to perform this action.', 403));
   }
-  next();
+
+  return next();
 }

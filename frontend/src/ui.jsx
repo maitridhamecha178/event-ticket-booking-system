@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react';
 
 /* ---------- Formatting helpers ---------- */
 export const money = (n) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+  new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(n);
 
 export const fmtDate = (iso) =>
   new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
@@ -92,6 +97,12 @@ export function imageUrl(category = '', seed = 'event', width = 700) {
  */
 export function CoverImage({ category, seed, width, className = '', children }) {
   const [failed, setFailed] = useState(false);
+
+  // Reset image error state whenever category or seed changes (e.g. live form preview).
+  useEffect(() => {
+    setFailed(false);
+  }, [category, seed]);
+
   return (
     <div className={`relative overflow-hidden bg-gradient-to-br ${gradientFor(category)} ${className}`}>
       {!failed && (

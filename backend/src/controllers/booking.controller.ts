@@ -1,46 +1,79 @@
-import { NextFunction, Response } from 'express';
-import { AppError } from '../errors/AppError';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
-import { BookingService } from '../services/booking.service';
+import { NextFunction, Request, Response } from 'express';
+import {
+  bookEventTickets,
+  cancelUserBooking,
+  listAllBookings,
+  listUserBookings,
+} from '../services/booking.service';
+import { AuthenticatedRequest } from '../types';
+import { parsePositiveIntParam } from '../utils/validators';
 
-export class BookingController {
-  constructor(private readonly bookingService: BookingService) {}
+/**
+ * POST /api/events/:id/book (Protected)
+ * Books the requested number of tickets for the authenticated user.
+ */
+export function bookTicketsHandler(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  try {
+    const eventId = parsePositiveIntParam(req.params.id, 'event id');
+    const booking = bookEventTickets(req.user!.userId, eventId, req.body?.tickets);
+    res.status(201).json({ booking });
+  } catch (err) {
+    next(err);
+  }
+}
 
-  book = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    try {
-      const eventId = this.parseId(req.params.id, 'event ID');
-      const userId = req.user!.userId;
-      const booking = this.bookingService.bookTickets(userId, eventId, req.body?.tickets);
-      res.status(201).json({ booking });
-    } catch (err) {
-      next(err);
-    }
-  };
+/**
+ * GET /api/bookings (Admin only)
+ * Returns all bookings across all users.
+ */
+export function getAllBookingsHandler(
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  try {
+    const bookings = listAllBookings();
+    res.status(200).json({ bookings });
+  } catch (err) {
+    next(err);
+  }
+}
 
-  myBookings = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    try {
-      const bookings = this.bookingService.getUserBookings(req.user!.userId);
-      res.status(200).json({ bookings });
-    } catch (err) {
-      next(err);
-    }
-  };
+/**
+ * GET /api/bookings/me (Protected)
+ * Returns all bookings created by the currently logged-in user.
+ */
+export function getMyBookingsHandler(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  try {
+    const bookings = listUserBookings(req.user!.userId);
+    res.status(200).json({ bookings });
+  } catch (err) {
+    next(err);
+  }
+}
 
-  cancel = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    try {
-      const bookingId = this.parseId(req.params.id, 'booking ID');
-      const booking = this.bookingService.cancelBooking(req.user!.userId, bookingId);
-      res.status(200).json({ booking });
-    } catch (err) {
-      next(err);
-    }
-  };
-
-  private parseId(rawId: string, label: string): number {
-    const id = Number(rawId);
-    if (!Number.isInteger(id) || id < 1) {
-      throw new AppError(`Invalid ${label}.`, 400);
-    }
-    return id;
+/**
+ * POST /api/bookings/:id/cancel (Protected)
+ * Cancels a booking owned by the logged-in user before the event starts.
+ */
+export function cancelBookingHandler(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  try {
+    const bookingId = parsePositiveIntParam(req.params.id, 'booking id');
+    const booking = cancelUserBooking(req.user!.userId, bookingId);
+    res.status(200).json({ booking });
+  } catch (err) {
+    next(err);
   }
 }

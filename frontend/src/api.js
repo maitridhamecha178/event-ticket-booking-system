@@ -50,6 +50,7 @@ export const api = {
   addSeats: (id, seats) => request(`/events/${id}/add-seats`, { method: 'POST', body: { seats } }),
 
   book: (id, tickets) => request(`/events/${id}/book`, { method: 'POST', body: { tickets } }),
+  allBookings: () => request('/bookings').then((d) => d.bookings),
   myBookings: () => request('/bookings/me').then((d) => d.bookings),
   cancelBooking: (id) => request(`/bookings/${id}/cancel`, { method: 'POST' }),
 };
