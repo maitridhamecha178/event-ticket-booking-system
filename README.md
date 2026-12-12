@@ -46,8 +46,8 @@ npm run dev     # Starts API at http://localhost:4000
 ```
 
 Demo credentials seeded by `npm run seed`:
-- **Admin**: `admin@eventhub.local` / `Admin@123`
-- **User**: `user@eventhub.local` / `User@123`
+- **Admin**: `admin@eventhub.com` / `Admin@123`
+- **User**: `user@eventhub.com` / `User@123`
 
 ### 2. Run Backend Tests & Coverage
 
@@ -84,12 +84,20 @@ npm run dev     # Starts React SPA at http://localhost:5173
 
 ## Screenshots
 
-> Add screenshots of your running application here (Login/Register, Upcoming Events Dashboard, Booking Modal, My Bookings, and Admin Event Manager) before submitting.
-
+![alt text](<Screenshot 2026-12-12 232024-1.png>) ![alt text](<Screenshot 2026-12-12 231327-1.png>) ![alt text](<Screenshot 2026-12-12 231618-1.png>) ![alt text](<Screenshot 2026-12-12 231651-1.png>) ![alt text](<Screenshot 2026-12-12 231928-1.png>)
 ## My AI Usage
 
-> **Assessment Requirement**: Document every AI tool you used, how you used it, and your reflection on how it impacted your workflow. Also place your complete, unedited AI chat history in a `prompts/` folder at the repository root and include `Co-authored-by:` trailers on AI-assisted Git commits.
+> My AI Usage :
 
-- **Tools Used**: [e.g., Gemini, GitHub Copilot]
-- **How I Used Them**: [Describe architecture design, boilerplate generation, TDD test authoring, debugging, etc.]
-- **Reflection**: [Reflect on productivity gains, code quality checks, and where manual review/verification mattered most.]
+Backend API : For Backend part I used Gemini AI tool. That includes all the backend part for the whole application. It focused on key points that should be in application backend part. Like;
+    Backend Technology : I used Node.js/ TypeScript ( With Express.js).
+    Database : I used SQLite as Database.
+
+API Endpoints: I included all the API poits as instructed. I used Postman to test that API Points. 
+I included All the bussiness rules as instructed.
+
+Frontend: For Frontend part I used Claude AI tool.  For other rest part I used Gemini AI tool. I mentioned my Chat history link for both AI tool for referencing.
+    Frontend Technology: I used HTML5, CSS3, Tailwind, and React.
+
+    https://share.gemini.google/qNFhMnRCCY1l
+    https://claude.ai/share/756f5d68-3feb-4977-822f-fe865dd67c79
