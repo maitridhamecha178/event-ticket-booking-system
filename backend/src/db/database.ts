@@ -1,56 +1,66 @@
-import Database from 'better-sqlite3';
+import { createClient, Client } from '@libsql/client';
 import fs from 'fs';
 import path from 'path';
 import { env } from '../config/env';
 
-let dbInstance: Database.Database | null = null;
+let dbInstance: Client | null = null;
 
-/**
- * Creates the parent directory if needed, opens a persistent file-based SQLite database,
- * enables foreign key constraints and WAL mode, and initializes the required tables.
- *
- * Note: An in-memory database (':memory:') is intentionally disallowed per requirements.
- */
-export function initDatabase(customDbPath?: string): Database.Database {
-  const targetPath = customDbPath || env.dbPath;
-
-  if (targetPath === ':memory:') {
-    throw new Error('In-memory SQLite databases are not permitted. Provide a file path.');
+function buildClient(customDbPath?: string): Client {
+  // If a custom path is passed (for example, in tests), use that local file
+  if (customDbPath) {
+    if (customDbPath === ':memory:') {
+      throw new Error('In-memory SQLite databases are not permitted. Provide a file path.');
+    }
+    const dir = path.dirname(customDbPath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return createClient({ url: `file:${customDbPath}` });
   }
 
-  // Ensure the data directory exists before opening the SQLite file
+  // Use Turso Cloud when TURSO_DATABASE_URL is set
+  if (process.env.TURSO_DATABASE_URL) {
+    return createClient({
+      url: process.env.TURSO_DATABASE_URL,
+      authToken: process.env.TURSO_AUTH_TOKEN,
+    });
+  }
+
+  // Fallback to local SQLite file if Turso env var is not set
+  const targetPath = env.dbPath;
   const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
+  return createClient({ url: `file:${targetPath}` });
+}
 
-  const db = new Database(targetPath);
-
-  // Enforce relational integrity and improve concurrent read/write performance
-  db.pragma('foreign_keys = ON');
-  db.pragma('journal_mode = WAL');
-
-  createSchema(db);
+/**
+ * Opens the Turso (or local file) database connection and ensures all tables exist.
+ */
+export async function initDatabase(customDbPath?: string): Promise<Client> {
+  const db = buildClient(customDbPath);
+  await createSchema(db);
   dbInstance = db;
   return db;
 }
 
 /**
- * Returns the active SQLite database connection, initializing it if needed.
+ * Returns the active database client.
  */
-export function getDatabase(): Database.Database {
+export function getDatabase(): Client {
   if (!dbInstance) {
-    return initDatabase();
+    dbInstance = buildClient();
   }
   return dbInstance;
 }
 
-export function createDatabase(customDbPath?: string): Database.Database {
+export async function createDatabase(customDbPath?: string): Promise<Client> {
   return initDatabase(customDbPath);
 }
 
 /**
- * Closes the active database connection cleanly (useful for graceful shutdown and tests).
+ * Closes the active database connection cleanly.
  */
 export function closeDatabase(): void {
   if (dbInstance) {
@@ -60,10 +70,10 @@ export function closeDatabase(): void {
 }
 
 /**
- * Defines and creates the normalized SQLite schema for users, events, and bookings.
+ * Creates the schema for users, events, and bookings if they do not exist yet.
  */
-function createSchema(db: Database.Database): void {
-  db.exec(`
+async function createSchema(db: Client): Promise<void> {
+  await db.executeMultiple(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,

@@ -8,28 +8,28 @@ import { parsePositiveInteger } from '../utils/validators';
  */
 function toBookingItem(row: BookingRow): BookingItem {
   const booking: BookingItem = {
-    id: row.id,
-    userId: row.user_id,
-    user_id: row.user_id,
-    eventId: row.event_id,
-    event_id: row.event_id,
-    tickets: row.tickets,
-    totalPrice: row.total_price,
-    total_price: row.total_price,
+    id: Number(row.id),
+    userId: Number(row.user_id),
+    user_id: Number(row.user_id),
+    eventId: Number(row.event_id),
+    event_id: Number(row.event_id),
+    tickets: Number(row.tickets),
+    totalPrice: Number(row.total_price),
+    total_price: Number(row.total_price),
     bookedAt: row.booked_at,
     booked_at: row.booked_at,
     status: row.status,
   };
 
-  if (row.user_email !== undefined) {
+  if (row.user_email !== undefined && row.user_email !== null) {
     booking.user = {
-      id: row.user_id,
+      id: Number(row.user_id),
       name: row.user_name!,
       email: row.user_email,
     };
   }
 
-  if (row.event_code !== undefined) {
+  if (row.event_code !== undefined && row.event_code !== null) {
     booking.event = {
       eventCode: row.event_code,
       name: row.event_name!,
@@ -43,179 +43,169 @@ function toBookingItem(row: BookingRow): BookingItem {
 }
 
 /**
- * Books tickets for an event inside an atomic SQLite transaction.
- *
- * Enforced Business Rules:
- * 1. Ticket count must be a whole number >= 1.
- * 2. Past events (dateTime <= now) cannot be booked.
- * 3. Requested tickets cannot exceed seats_available; failures leave seats unchanged.
- * 4. Booking record snapshots ticket price at the time of booking (totalPrice = ticketPrice * tickets).
+ * Books tickets for an event inside an atomic transaction.
  */
-export function bookEventTickets(
+export async function bookEventTickets(
   userId: number,
   eventId: number,
   rawTickets: unknown
-): BookingItem {
-  // Validate ticket count before entering DB write transaction
+): Promise<BookingItem> {
   const tickets = parsePositiveInteger(rawTickets, 'tickets');
   const db = getDatabase();
+  const tx = await db.transaction('write');
 
-  const executeBooking = db.transaction((): BookingItem => {
-    const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as
-      | EventRow
-      | undefined;
+  try {
+    const eventResult = await tx.execute({
+      sql: 'SELECT * FROM events WHERE id = ?',
+      args: [eventId],
+    });
+    const event = eventResult.rows[0] as unknown as EventRow | undefined;
 
     if (!event) {
       throw new AppError(`Event with ID ${eventId} not found.`, 404);
     }
 
-    // Rule: No past events may be booked
     const eventTimeMs = Date.parse(event.date_time);
     if (eventTimeMs <= Date.now()) {
       throw new AppError('Cannot book tickets for an event that has already passed.', 400);
     }
 
-    // Rule: Ticket count must not exceed available seats
-    if (tickets > event.seats_available) {
+    if (tickets > Number(event.seats_available)) {
       throw new AppError(
         `Only ${event.seats_available} seat(s) available, cannot book ${tickets} ticket(s).`,
         400
       );
     }
 
-    const totalPrice = Number((event.ticket_price * tickets).toFixed(2));
+    const totalPrice = Number((Number(event.ticket_price) * tickets).toFixed(2));
     const nowIso = new Date().toISOString();
 
-    // Decrement available seats
-    db.prepare(
-      `UPDATE events
-       SET seats_available = seats_available - ?,
-           updated_at = ?
-       WHERE id = ?`
-    ).run(tickets, nowIso, eventId);
+    await tx.execute({
+      sql: `UPDATE events
+            SET seats_available = seats_available - ?,
+                updated_at = ?
+            WHERE id = ?`,
+      args: [tickets, nowIso, eventId],
+    });
 
-    // Record the confirmed booking with price snapshotted at booking time
-    const insertResult = db
-      .prepare(
-        `INSERT INTO bookings (user_id, event_id, tickets, total_price, booked_at, status)
-         VALUES (?, ?, ?, ?, ?, 'confirmed')`
-      )
-      .run(userId, eventId, tickets, totalPrice, nowIso);
+    const insertResult = await tx.execute({
+      sql: `INSERT INTO bookings (user_id, event_id, tickets, total_price, booked_at, status)
+            VALUES (?, ?, ?, ?, ?, 'confirmed')`,
+      args: [userId, eventId, tickets, totalPrice, nowIso],
+    });
 
-    const createdRow = db
-      .prepare(
-        `SELECT b.*,
-                e.event_code,
-                e.name AS event_name,
-                e.venue AS event_venue,
-                e.category AS event_category,
-                e.date_time AS event_date_time
-         FROM bookings b
-         INNER JOIN events e ON e.id = b.event_id
-         WHERE b.id = ?`
-      )
-      .get(insertResult.lastInsertRowid) as BookingRow;
+    const createdResult = await tx.execute({
+      sql: `SELECT b.*,
+                   e.event_code,
+                   e.name AS event_name,
+                   e.venue AS event_venue,
+                   e.category AS event_category,
+                   e.date_time AS event_date_time
+            FROM bookings b
+            INNER JOIN events e ON e.id = b.event_id
+            WHERE b.id = ?`,
+      args: [Number(insertResult.lastInsertRowid)],
+    });
 
+    await tx.commit();
+    const createdRow = createdResult.rows[0] as unknown as BookingRow;
     return toBookingItem(createdRow);
+  } catch (err) {
+    try {
+      await tx.rollback();
+    } catch {
+      // ignore rollback error if transaction already closed
+    }
+    throw err;
+  }
+}
+
+/**
+ * Returns all bookings belonging to the authenticated user, ordered newest to oldest.
+ */
+export async function listUserBookings(userId: number): Promise<BookingItem[]> {
+  const db = getDatabase();
+
+  const result = await db.execute({
+    sql: `SELECT b.*,
+                 e.event_code,
+                 e.name AS event_name,
+                 e.venue AS event_venue,
+                 e.category AS event_category,
+                 e.date_time AS event_date_time
+          FROM bookings b
+          INNER JOIN events e ON e.id = b.event_id
+          WHERE b.user_id = ?
+          ORDER BY b.booked_at DESC, b.id DESC`,
+    args: [userId],
   });
 
-  return executeBooking();
-}
-
-/**
- * Returns all bookings (confirmed and cancelled) belonging to the authenticated user,
- * ordered from newest to oldest.
- */
-export function listUserBookings(userId: number): BookingItem[] {
-  const db = getDatabase();
-
-  const rows = db
-    .prepare(
-      `SELECT b.*,
-              e.event_code,
-              e.name AS event_name,
-              e.venue AS event_venue,
-              e.category AS event_category,
-              e.date_time AS event_date_time
-       FROM bookings b
-       INNER JOIN events e ON e.id = b.event_id
-       WHERE b.user_id = ?
-       ORDER BY b.booked_at DESC, b.id DESC`
-    )
-    .all(userId) as BookingRow[];
-
+  const rows = result.rows as unknown as BookingRow[];
   return rows.map(toBookingItem);
 }
 
 /**
- * Returns all bookings across all users (Admin only), including user and event metadata,
- * ordered from newest to oldest.
+ * Returns all bookings across all users (Admin only), ordered newest to oldest.
  */
-export function listAllBookings(): BookingItem[] {
+export async function listAllBookings(): Promise<BookingItem[]> {
   const db = getDatabase();
 
-  const rows = db
-    .prepare(
-      `SELECT b.*,
-              u.name AS user_name,
-              u.email AS user_email,
-              e.event_code,
-              e.name AS event_name,
-              e.venue AS event_venue,
-              e.category AS event_category,
-              e.date_time AS event_date_time
-       FROM bookings b
-       INNER JOIN users u ON u.id = b.user_id
-       INNER JOIN events e ON e.id = b.event_id
-       ORDER BY b.booked_at DESC, b.id DESC`
-    )
-    .all() as BookingRow[];
+  const result = await db.execute(
+    `SELECT b.*,
+            u.name AS user_name,
+            u.email AS user_email,
+            e.event_code,
+            e.name AS event_name,
+            e.venue AS event_venue,
+            e.category AS event_category,
+            e.date_time AS event_date_time
+     FROM bookings b
+     INNER JOIN users u ON u.id = b.user_id
+     INNER JOIN events e ON e.id = b.event_id
+     ORDER BY b.booked_at DESC, b.id DESC`
+  );
 
+  const rows = result.rows as unknown as BookingRow[];
   return rows.map(toBookingItem);
 }
 
 /**
- * Cancels an existing booking inside an atomic SQLite transaction.
- *
- * Enforced Business Rules:
- * 1. Only the user who made the booking can cancel it.
- * 2. A booking cannot be cancelled twice.
- * 3. A booking can only be cancelled before the event starts.
- * 4. Cancelling marks the booking as 'cancelled' and restores its tickets to seats_available.
+ * Cancels an existing booking inside an atomic transaction.
  */
-export function cancelUserBooking(userId: number, bookingId: number): BookingItem {
+export async function cancelUserBooking(
+  userId: number,
+  bookingId: number
+): Promise<BookingItem> {
   const db = getDatabase();
+  const tx = await db.transaction('write');
 
-  const executeCancellation = db.transaction((): BookingItem => {
-    const booking = db
-      .prepare(
-        `SELECT b.*,
-                e.event_code,
-                e.name AS event_name,
-                e.venue AS event_venue,
-                e.category AS event_category,
-                e.date_time AS event_date_time
-         FROM bookings b
-         INNER JOIN events e ON e.id = b.event_id
-         WHERE b.id = ?`
-      )
-      .get(bookingId) as BookingRow | undefined;
+  try {
+    const bookingResult = await tx.execute({
+      sql: `SELECT b.*,
+                   e.event_code,
+                   e.name AS event_name,
+                   e.venue AS event_venue,
+                   e.category AS event_category,
+                   e.date_time AS event_date_time
+            FROM bookings b
+            INNER JOIN events e ON e.id = b.event_id
+            WHERE b.id = ?`,
+      args: [bookingId],
+    });
+    const booking = bookingResult.rows[0] as unknown as BookingRow | undefined;
 
     if (!booking) {
       throw new AppError(`Booking with ID ${bookingId} not found.`, 404);
     }
 
-    // Rule: Only the owner of the booking may cancel it
-    if (booking.user_id !== userId) {
+    if (Number(booking.user_id) !== userId) {
       throw new AppError('You are not authorized to cancel this booking.', 403);
     }
 
-    // Rule: Prevent double cancellation
     if (booking.status === 'cancelled') {
       throw new AppError('This booking has already been cancelled.', 400);
     }
 
-    // Rule: Only allow cancellation before the event starts
     const eventTimeMs = Date.parse(booking.event_date_time!);
     if (eventTimeMs <= Date.now()) {
       throw new AppError('Cannot cancel a booking after the event has started.', 400);
@@ -223,33 +213,41 @@ export function cancelUserBooking(userId: number, bookingId: number): BookingIte
 
     const updatedAt = new Date().toISOString();
 
-    // Mark booking as cancelled
-    db.prepare(`UPDATE bookings SET status = 'cancelled' WHERE id = ?`).run(bookingId);
+    await tx.execute({
+      sql: `UPDATE bookings SET status = 'cancelled' WHERE id = ?`,
+      args: [bookingId],
+    });
 
-    // Return the booked tickets back to the event's available seats
-    db.prepare(
-      `UPDATE events
-       SET seats_available = seats_available + ?,
-           updated_at = ?
-       WHERE id = ?`
-    ).run(booking.tickets, updatedAt, booking.event_id);
+    await tx.execute({
+      sql: `UPDATE events
+            SET seats_available = seats_available + ?,
+                updated_at = ?
+            WHERE id = ?`,
+      args: [Number(booking.tickets), updatedAt, Number(booking.event_id)],
+    });
 
-    const updatedRow = db
-      .prepare(
-        `SELECT b.*,
-                e.event_code,
-                e.name AS event_name,
-                e.venue AS event_venue,
-                e.category AS event_category,
-                e.date_time AS event_date_time
-         FROM bookings b
-         INNER JOIN events e ON e.id = b.event_id
-         WHERE b.id = ?`
-      )
-      .get(bookingId) as BookingRow;
+    const updatedResult = await tx.execute({
+      sql: `SELECT b.*,
+                   e.event_code,
+                   e.name AS event_name,
+                   e.venue AS event_venue,
+                   e.category AS event_category,
+                   e.date_time AS event_date_time
+            FROM bookings b
+            INNER JOIN events e ON e.id = b.event_id
+            WHERE b.id = ?`,
+      args: [bookingId],
+    });
 
+    await tx.commit();
+    const updatedRow = updatedResult.rows[0] as unknown as BookingRow;
     return toBookingItem(updatedRow);
-  });
-
-  return executeCancellation();
+  } catch (err) {
+    try {
+      await tx.rollback();
+    } catch {
+      // ignore rollback error if transaction already closed
+    }
+    throw err;
+  }
 }

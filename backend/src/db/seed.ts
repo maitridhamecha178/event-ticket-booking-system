@@ -2,25 +2,26 @@ import bcrypt from 'bcryptjs';
 import { closeDatabase, initDatabase } from './database';
 
 /**
- * Seeds the SQLite database with a default admin account, a sample regular user,
- * and a few upcoming events so you can test the API immediately.
- * Safe to run multiple times (uses INSERT OR IGNORE).
+ * Seeds the database with a default admin account, a sample regular user,
+ * and a few upcoming events. Safe to run multiple times (uses INSERT OR IGNORE).
  */
 async function seed(): Promise<void> {
-  const db = initDatabase();
+  const db = await initDatabase();
 
   const adminPasswordHash = await bcrypt.hash('Admin@123', 10);
   const userPasswordHash = await bcrypt.hash('User@123', 10);
 
-  db.prepare(`
-    INSERT OR IGNORE INTO users (name, email, password_hash, role)
-    VALUES (?, ?, ?, ?)
-  `).run('System Admin', 'admin@eventhub.com', adminPasswordHash, 'admin');
+  await db.execute({
+    sql: `INSERT OR IGNORE INTO users (name, email, password_hash, role)
+          VALUES (?, ?, ?, ?)`,
+    args: ['System Admin', 'admin@eventhub.com', adminPasswordHash, 'admin'],
+  });
 
-  db.prepare(`
-    INSERT OR IGNORE INTO users (name, email, password_hash, role)
-    VALUES (?, ?, ?, ?)
-  `).run('Demo User', 'user@eventhub.com', userPasswordHash, 'user');
+  await db.execute({
+    sql: `INSERT OR IGNORE INTO users (name, email, password_hash, role)
+          VALUES (?, ?, ?, ?)`,
+    args: ['Demo User', 'user@eventhub.com', userPasswordHash, 'user'],
+  });
 
   const futureDate = (daysFromNow: number): string =>
     new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000).toISOString();
@@ -64,22 +65,21 @@ async function seed(): Promise<void> {
     },
   ];
 
-  const insertEvent = db.prepare(`
-    INSERT OR IGNORE INTO events (
-      event_code, name, venue, category, date_time, ticket_price, seats_available
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-
   for (const event of sampleEvents) {
-    insertEvent.run(
-      event.eventCode,
-      event.name,
-      event.venue,
-      event.category,
-      event.dateTime,
-      event.ticketPrice,
-      event.seatsAvailable
-    );
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO events (
+              event_code, name, venue, category, date_time, ticket_price, seats_available
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        event.eventCode,
+        event.name,
+        event.venue,
+        event.category,
+        event.dateTime,
+        event.ticketPrice,
+        event.seatsAvailable,
+      ],
+    });
   }
 
   console.log('Database seeded successfully.');

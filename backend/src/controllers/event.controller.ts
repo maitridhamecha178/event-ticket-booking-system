@@ -28,9 +28,13 @@ function parseOptionalQueryNumber(raw: unknown, fieldName: string): number | und
 /**
  * POST /api/events (Admin only)
  */
-export function createEventHandler(req: Request, res: Response, next: NextFunction): void {
+export async function createEventHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   try {
-    const event = createEvent(req.body ?? {});
+    const event = await createEvent(req.body ?? {});
     res.status(201).json({ event });
   } catch (err) {
     next(err);
@@ -41,9 +45,13 @@ export function createEventHandler(req: Request, res: Response, next: NextFuncti
  * GET /api/events (Protected)
  * Lists all upcoming events.
  */
-export function listEventsHandler(_req: Request, res: Response, next: NextFunction): void {
+export async function listEventsHandler(
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   try {
-    const events = listUpcomingEvents();
+    const events = await listUpcomingEvents();
     res.status(200).json({ events });
   } catch (err) {
     next(err);
@@ -54,7 +62,11 @@ export function listEventsHandler(_req: Request, res: Response, next: NextFuncti
  * GET /api/events/search (Protected)
  * Filters events by name, venue, category, date range, and/or price range.
  */
-export function searchEventsHandler(req: Request, res: Response, next: NextFunction): void {
+export async function searchEventsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   try {
     const filters: EventSearchFilters = {
       name: typeof req.query.name === 'string' ? req.query.name : undefined,
@@ -66,7 +78,7 @@ export function searchEventsHandler(req: Request, res: Response, next: NextFunct
       maxPrice: parseOptionalQueryNumber(req.query.maxPrice, 'maxPrice'),
     };
 
-    const events = searchEvents(filters);
+    const events = await searchEvents(filters);
     res.status(200).json({ events });
   } catch (err) {
     next(err);
@@ -76,10 +88,14 @@ export function searchEventsHandler(req: Request, res: Response, next: NextFunct
 /**
  * PUT /api/events/:id (Admin only)
  */
-export function updateEventHandler(req: Request, res: Response, next: NextFunction): void {
+export async function updateEventHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   try {
     const eventId = parsePositiveIntParam(req.params.id, 'event id');
-    const event = updateEvent(eventId, req.body ?? {});
+    const event = await updateEvent(eventId, req.body ?? {});
     res.status(200).json({ event });
   } catch (err) {
     next(err);
@@ -89,10 +105,14 @@ export function updateEventHandler(req: Request, res: Response, next: NextFuncti
 /**
  * DELETE /api/events/:id (Admin only)
  */
-export function deleteEventHandler(req: Request, res: Response, next: NextFunction): void {
+export async function deleteEventHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   try {
     const eventId = parsePositiveIntParam(req.params.id, 'event id');
-    deleteEvent(eventId);
+    await deleteEvent(eventId);
     res.status(204).send();
   } catch (err) {
     next(err);
@@ -102,10 +122,14 @@ export function deleteEventHandler(req: Request, res: Response, next: NextFuncti
 /**
  * POST /api/events/:id/add-seats (Admin only)
  */
-export function addSeatsHandler(req: Request, res: Response, next: NextFunction): void {
+export async function addSeatsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   try {
     const eventId = parsePositiveIntParam(req.params.id, 'event id');
-    const event = addSeatsToEvent(eventId, req.body?.seats);
+    const event = await addSeatsToEvent(eventId, req.body?.seats);
     res.status(200).json({ event });
   } catch (err) {
     next(err);

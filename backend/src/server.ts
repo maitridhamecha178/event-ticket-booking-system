@@ -3,16 +3,20 @@ import { env } from './config/env';
 import { closeDatabase, initDatabase } from './db/database';
 
 /**
- * Application entry point: initializes the persistent SQLite database
+ * Application entry point: initializes the Turso (or local SQLite) database
  * and starts the HTTP server with graceful shutdown hooks.
  */
-function startServer(): void {
-  initDatabase(env.dbPath);
+async function startServer(): Promise<void> {
+  await initDatabase();
 
   const app = createApp();
   const server = app.listen(env.port, () => {
     console.log(`EventHub API running at http://localhost:${env.port}`);
-    console.log(`SQLite database: ${env.dbPath}`);
+    console.log(
+      process.env.TURSO_DATABASE_URL
+        ? `Database: Turso Cloud (${process.env.TURSO_DATABASE_URL})`
+        : `SQLite database: ${env.dbPath}`
+    );
   });
 
   const shutdown = (signal: string) => {
@@ -27,4 +31,7 @@ function startServer(): void {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

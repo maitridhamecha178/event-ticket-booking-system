@@ -12,14 +12,14 @@ import { parsePositiveIntParam } from '../utils/validators';
  * POST /api/events/:id/book (Protected)
  * Books the requested number of tickets for the authenticated user.
  */
-export function bookTicketsHandler(
+export async function bookTicketsHandler(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   try {
     const eventId = parsePositiveIntParam(req.params.id, 'event id');
-    const booking = bookEventTickets(req.user!.userId, eventId, req.body?.tickets);
+    const booking = await bookEventTickets(req.user!.userId, eventId, req.body?.tickets);
     res.status(201).json({ booking });
   } catch (err) {
     next(err);
@@ -30,13 +30,13 @@ export function bookTicketsHandler(
  * GET /api/bookings (Admin only)
  * Returns all bookings across all users.
  */
-export function getAllBookingsHandler(
+export async function getAllBookingsHandler(
   _req: Request,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   try {
-    const bookings = listAllBookings();
+    const bookings = await listAllBookings();
     res.status(200).json({ bookings });
   } catch (err) {
     next(err);
@@ -47,13 +47,13 @@ export function getAllBookingsHandler(
  * GET /api/bookings/me (Protected)
  * Returns all bookings created by the currently logged-in user.
  */
-export function getMyBookingsHandler(
+export async function getMyBookingsHandler(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   try {
-    const bookings = listUserBookings(req.user!.userId);
+    const bookings = await listUserBookings(req.user!.userId);
     res.status(200).json({ bookings });
   } catch (err) {
     next(err);
@@ -64,14 +64,14 @@ export function getMyBookingsHandler(
  * POST /api/bookings/:id/cancel (Protected)
  * Cancels a booking owned by the logged-in user before the event starts.
  */
-export function cancelBookingHandler(
+export async function cancelBookingHandler(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   try {
     const bookingId = parsePositiveIntParam(req.params.id, 'booking id');
-    const booking = cancelUserBooking(req.user!.userId, bookingId);
+    const booking = await cancelUserBooking(req.user!.userId, bookingId);
     res.status(200).json({ booking });
   } catch (err) {
     next(err);

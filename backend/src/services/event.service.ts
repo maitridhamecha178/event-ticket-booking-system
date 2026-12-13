@@ -20,7 +20,7 @@ import {
  */
 export function toEventItem(row: EventRow): EventItem {
   return {
-    id: row.id,
+    id: Number(row.id),
     eventCode: row.event_code,
     event_code: row.event_code,
     name: row.name,
@@ -28,10 +28,10 @@ export function toEventItem(row: EventRow): EventItem {
     category: row.category,
     dateTime: row.date_time,
     date_time: row.date_time,
-    ticketPrice: row.ticket_price,
-    ticket_price: row.ticket_price,
-    seatsAvailable: row.seats_available,
-    seats_available: row.seats_available,
+    ticketPrice: Number(row.ticket_price),
+    ticket_price: Number(row.ticket_price),
+    seatsAvailable: Number(row.seats_available),
+    seats_available: Number(row.seats_available),
     createdAt: row.created_at,
     created_at: row.created_at,
     updatedAt: row.updated_at,
@@ -43,8 +43,8 @@ export function toEventItem(row: EventRow): EventItem {
  * Creates a new event (Admin only).
  * Business Rule: Event codes must be unique across all events.
  */
-export function createEvent(raw: Record<string, unknown>): EventItem {
-  const input: CreateEventInput = {
+export async function createEvent(raw: Record<string, unknown>): Promise<EventItem> {
+  const input = {
     eventCode: requireNonEmptyString(
       raw.eventCode !== undefined ? raw.eventCode : raw.event_code,
       'eventCode'
@@ -68,63 +68,63 @@ export function createEvent(raw: Record<string, unknown>): EventItem {
 
   const db = getDatabase();
 
-  // Explicitly check uniqueness for a clear domain error before inserting
-  const duplicate = db
-    .prepare('SELECT id FROM events WHERE event_code = ?')
-    .get(input.eventCode);
-  if (duplicate) {
+  const duplicateResult = await db.execute({
+    sql: 'SELECT id FROM events WHERE event_code = ?',
+    args: [input.eventCode],
+  });
+  if (duplicateResult.rows.length > 0) {
     throw new AppError(
       `Event code '${input.eventCode}' already exists. Please use a unique event code.`,
       409
     );
   }
 
-  const result = db
-    .prepare(
-      `INSERT INTO events (
-        event_code, name, venue, category, date_time, ticket_price, seats_available
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
+  const result = await db.execute({
+    sql: `INSERT INTO events (
+            event_code, name, venue, category, date_time, ticket_price, seats_available
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [
       input.eventCode,
       input.name,
       input.venue,
       input.category,
       input.dateTime,
       input.ticketPrice,
-      input.seatsAvailable
-    );
+      input.seatsAvailable,
+    ],
+  });
 
-  const created = db
-    .prepare('SELECT * FROM events WHERE id = ?')
-    .get(result.lastInsertRowid) as EventRow;
+  const createdResult = await db.execute({
+    sql: 'SELECT * FROM events WHERE id = ?',
+    args: [Number(result.lastInsertRowid)],
+  });
+  const created = createdResult.rows[0] as unknown as EventRow;
 
   return toEventItem(created);
 }
 
 /**
- * Returns all upcoming events (events whose date_time is strictly in the future),
- * ordered chronologically from soonest to latest.
+ * Returns all upcoming events (date_time in the future), ordered chronologically.
  */
-export function listUpcomingEvents(): EventItem[] {
+export async function listUpcomingEvents(): Promise<EventItem[]> {
   const db = getDatabase();
   const nowIso = new Date().toISOString();
 
-  const rows = db
-    .prepare(
-      `SELECT * FROM events
-       WHERE date_time > ?
-       ORDER BY date_time ASC`
-    )
-    .all(nowIso) as EventRow[];
+  const result = await db.execute({
+    sql: `SELECT * FROM events
+          WHERE date_time > ?
+          ORDER BY date_time ASC`,
+    args: [nowIso],
+  });
 
+  const rows = result.rows as unknown as EventRow[];
   return rows.map(toEventItem);
 }
 
 /**
  * Searches events by any combination of name, venue, category, date range, and price range.
  */
-export function searchEvents(filters: EventSearchFilters): EventItem[] {
+export async function searchEvents(filters: EventSearchFilters): Promise<EventItem[]> {
   const db = getDatabase();
   const conditions: string[] = [];
   const params: Array<string | number> = [];
@@ -177,19 +177,24 @@ export function searchEvents(filters: EventSearchFilters): EventItem[] {
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const query = `SELECT * FROM events ${whereClause} ORDER BY date_time ASC`;
 
-  const rows = db.prepare(query).all(...params) as EventRow[];
+  const result = await db.execute({ sql: query, args: params });
+  const rows = result.rows as unknown as EventRow[];
   return rows.map(toEventItem);
 }
 
 /**
  * Updates an existing event's details (Admin only).
- * Business Rule: Updating eventCode to one already used by another event is rejected.
  */
-export function updateEvent(eventId: number, raw: Record<string, unknown>): EventItem {
+export async function updateEvent(
+  eventId: number,
+  raw: Record<string, unknown>
+): Promise<EventItem> {
   const db = getDatabase();
-  const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as
-    | EventRow
-    | undefined;
+  const existingResult = await db.execute({
+    sql: 'SELECT * FROM events WHERE id = ?',
+    args: [eventId],
+  });
+  const existing = existingResult.rows[0] as unknown as EventRow | undefined;
 
   if (!existing) {
     throw new AppError(`Event with ID ${eventId} not found.`, 404);
@@ -235,12 +240,12 @@ export function updateEvent(eventId: number, raw: Record<string, unknown>): Even
     throw new AppError('Provide at least one field to update.', 400);
   }
 
-  // Enforce unique event_code against all other events
   if (updates.eventCode !== undefined) {
-    const duplicate = db
-      .prepare('SELECT id FROM events WHERE event_code = ? AND id != ?')
-      .get(updates.eventCode, eventId);
-    if (duplicate) {
+    const duplicateResult = await db.execute({
+      sql: 'SELECT id FROM events WHERE event_code = ? AND id != ?',
+      args: [updates.eventCode, eventId],
+    });
+    if (duplicateResult.rows.length > 0) {
       throw new AppError(
         `Event code '${updates.eventCode}' is already in use by another event.`,
         409
@@ -253,45 +258,53 @@ export function updateEvent(eventId: number, raw: Record<string, unknown>): Even
   const nextVenue = updates.venue ?? existing.venue;
   const nextCategory = updates.category ?? existing.category;
   const nextDateTime = updates.dateTime ?? existing.date_time;
-  const nextTicketPrice = updates.ticketPrice ?? existing.ticket_price;
-  const nextSeatsAvailable = updates.seatsAvailable ?? existing.seats_available;
+  const nextTicketPrice = updates.ticketPrice ?? Number(existing.ticket_price);
+  const nextSeatsAvailable = updates.seatsAvailable ?? Number(existing.seats_available);
   const updatedAt = new Date().toISOString();
 
-  db.prepare(
-    `UPDATE events
-     SET event_code = ?,
-         name = ?,
-         venue = ?,
-         category = ?,
-         date_time = ?,
-         ticket_price = ?,
-         seats_available = ?,
-         updated_at = ?
-     WHERE id = ?`
-  ).run(
-    nextEventCode,
-    nextName,
-    nextVenue,
-    nextCategory,
-    nextDateTime,
-    nextTicketPrice,
-    nextSeatsAvailable,
-    updatedAt,
-    eventId
-  );
+  await db.execute({
+    sql: `UPDATE events
+          SET event_code = ?,
+              name = ?,
+              venue = ?,
+              category = ?,
+              date_time = ?,
+              ticket_price = ?,
+              seats_available = ?,
+              updated_at = ?
+          WHERE id = ?`,
+    args: [
+      nextEventCode,
+      nextName,
+      nextVenue,
+      nextCategory,
+      nextDateTime,
+      nextTicketPrice,
+      nextSeatsAvailable,
+      updatedAt,
+      eventId,
+    ],
+  });
 
-  const updatedRow = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as EventRow;
+  const updatedResult = await db.execute({
+    sql: 'SELECT * FROM events WHERE id = ?',
+    args: [eventId],
+  });
+  const updatedRow = updatedResult.rows[0] as unknown as EventRow;
   return toEventItem(updatedRow);
 }
 
 /**
  * Deletes an event by ID (Admin only).
  */
-export function deleteEvent(eventId: number): void {
+export async function deleteEvent(eventId: number): Promise<void> {
   const db = getDatabase();
-  const result = db.prepare('DELETE FROM events WHERE id = ?').run(eventId);
+  const result = await db.execute({
+    sql: 'DELETE FROM events WHERE id = ?',
+    args: [eventId],
+  });
 
-  if (result.changes === 0) {
+  if (result.rowsAffected === 0) {
     throw new AppError(`Event with ID ${eventId} not found.`, 404);
   }
 }
@@ -299,26 +312,33 @@ export function deleteEvent(eventId: number): void {
 /**
  * Adds additional seats to an existing event (Admin only).
  */
-export function addSeatsToEvent(eventId: number, rawSeats: unknown): EventItem {
+export async function addSeatsToEvent(eventId: number, rawSeats: unknown): Promise<EventItem> {
   const seatsToAdd = parsePositiveInteger(rawSeats, 'seats');
   const db = getDatabase();
 
-  const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as
-    | EventRow
-    | undefined;
+  const existingResult = await db.execute({
+    sql: 'SELECT * FROM events WHERE id = ?',
+    args: [eventId],
+  });
+  const existing = existingResult.rows[0] as unknown as EventRow | undefined;
 
   if (!existing) {
     throw new AppError(`Event with ID ${eventId} not found.`, 404);
   }
 
   const updatedAt = new Date().toISOString();
-  db.prepare(
-    `UPDATE events
-     SET seats_available = seats_available + ?,
-         updated_at = ?
-     WHERE id = ?`
-  ).run(seatsToAdd, updatedAt, eventId);
+  await db.execute({
+    sql: `UPDATE events
+          SET seats_available = seats_available + ?,
+              updated_at = ?
+          WHERE id = ?`,
+    args: [seatsToAdd, updatedAt, eventId],
+  });
 
-  const updatedRow = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as EventRow;
+  const updatedResult = await db.execute({
+    sql: 'SELECT * FROM events WHERE id = ?',
+    args: [eventId],
+  });
+  const updatedRow = updatedResult.rows[0] as unknown as EventRow;
   return toEventItem(updatedRow);
 }

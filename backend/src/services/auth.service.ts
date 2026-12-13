@@ -18,7 +18,7 @@ const SALT_ROUNDS = 10;
  */
 function toPublicUser(row: UserRow): PublicUser {
   return {
-    id: row.id,
+    id: Number(row.id),
     name: row.name,
     email: row.email,
     role: row.role === 'admin' ? 'ADMIN' : 'USER',
@@ -43,7 +43,7 @@ function signToken(user: PublicUser): string {
 
 /**
  * Registers a new user account, hashes the password with bcrypt,
- * persists the user in SQLite, and returns the user profile + JWT.
+ * persists the user in Turso, and returns the user profile + JWT.
  */
 export async function registerUser(input: {
   name: unknown;
@@ -72,23 +72,27 @@ export async function registerUser(input: {
   const db = getDatabase();
 
   // Prevent duplicate registrations with the same email
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
-  if (existing) {
+  const existingResult = await db.execute({
+    sql: 'SELECT id FROM users WHERE email = ?',
+    args: [email],
+  });
+  if (existingResult.rows.length > 0) {
     throw new AppError('An account with this email already exists.', 409);
   }
 
   const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
 
-  const insertResult = db
-    .prepare(
-      `INSERT INTO users (name, email, password_hash, role)
-       VALUES (?, ?, ?, ?)`
-    )
-    .run(name, email, passwordHash, role);
+  const insertResult = await db.execute({
+    sql: `INSERT INTO users (name, email, password_hash, role)
+          VALUES (?, ?, ?, ?)`,
+    args: [name, email, passwordHash, role],
+  });
 
-  const createdRow = db
-    .prepare('SELECT * FROM users WHERE id = ?')
-    .get(insertResult.lastInsertRowid) as UserRow;
+  const createdResult = await db.execute({
+    sql: 'SELECT * FROM users WHERE id = ?',
+    args: [Number(insertResult.lastInsertRowid)],
+  });
+  const createdRow = createdResult.rows[0] as unknown as UserRow;
 
   const user = toPublicUser(createdRow);
   const token = signToken(user);
@@ -107,9 +111,11 @@ export async function loginUser(input: {
   const password = requireNonEmptyString(input.password, 'password');
 
   const db = getDatabase();
-  const userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as
-    | UserRow
-    | undefined;
+  const userResult = await db.execute({
+    sql: 'SELECT * FROM users WHERE email = ?',
+    args: [email],
+  });
+  const userRow = userResult.rows[0] as unknown as UserRow | undefined;
 
   if (!userRow) {
     throw new AppError('Invalid email or password.', 401);
