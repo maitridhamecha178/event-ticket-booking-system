@@ -91,7 +91,7 @@ npm run dev     # Starts React SPA at http://localhost:5173
 
 Backend API : For Backend part I used Gemini AI tool. That includes all the backend part for the whole application. It focused on key points that should be in application backend part. Like;
     Backend Technology : I used Node.js/ TypeScript ( With Express.js).
-    Database : I used SQLite as Database.
+    Database : I used SQLite as Database. I deployed Database with Turso.
 
 API Endpoints: I included all the API poits as instructed. I used Postman to test that API Points. 
 I included All the bussiness rules as instructed.
@@ -101,3 +101,36 @@ Frontend: For Frontend part I used Claude AI tool.  For other rest part I used G
 
     https://share.gemini.google/qNFhMnRCCY1l
     https://claude.ai/share/756f5d68-3feb-4977-822f-fe865dd67c79
+
+## Key points I Can improve in this Website
+1. Payments, Pricing & Refunds:-
+    Payment Gateway Integration (Razorpay / Stripe): Right now bookings confirm immediately without collecting payment. Adding a checkout flow with pending → confirmed / failed states, payment webhooks, and a 5–10 minute seat hold prevents unpaid reservations from locking seats.
+
+    Automated Refunds & Cancellation Policy: Tie cancellations to a refund workflow (e.g., 100% refund up to 24 hours before the event, partial or no refund after).
+
+    Ticket Tiers & Promo Codes: Support multiple tiers per event (Early Bird, Regular, VIP) with separate prices/quotas, plus admin-managed discount coupons.
+
+2. Account & Security Flows:-
+    Forgot / Reset Password: Add /api/auth/forgot-password and /api/auth/reset-password using short-lived, hashed reset tokens sent via email.
+
+    Email Verification & Profile Management: Verify new accounts on signup, allow users to change their password or name, and optionally add Google Sign-In.
+
+3. Notifications & Reminders:-
+    Transactional Emails: Send automatic emails for booking confirmations (with receipt), cancellations/refunds, and admin event updates (e.g., if a venue or time changes).
+
+    In-App Notification Center & Reminders: Add a notification bell in the navbar plus scheduled reminders (24 hours and 1 hour before showtime).
+
+4. Ticketing & Attendee Experience:-
+    QR Code E-Tickets & Check-In: Generate a unique QR code and downloadable PDF ticket for each confirmed booking, paired with an admin scan/check-in mode at the venue.
+
+    Waitlist for Sold-Out Events: Let users join a waitlist when seatsAvailable === 0 and automatically notify them if a cancellation opens seats or the admin adds capacity.
+
+    Calendar Sync & Bookmarks: Add an Add to Google Calendar / .ics button on confirmed bookings and a Save / Wishlist toggle on events.
+
+5. Discovery & Admin Insights:-
+    Post-Event Ratings & Reviews: Allow only users with a confirmed booking for a past event to leave a star rating and review.
+
+    Admin Analytics & Export: Add a dashboard showing total revenue, tickets sold per event, occupancy percentage, and a one-click Export Attendees (CSV) button.
+
+## Full stack working website Link
+https://event-ticket-booking-system-pearl.vercel.app/
